@@ -1,6 +1,7 @@
 @echo off
 setlocal DisableDelayedExpansion
 chcp 65001 >nul
+set "target=%~f1"
 pushd "%~dp0" || exit /b 1
 set "PYTHONUTF8=1"
 if exist "runtime\python.exe" (
@@ -21,11 +22,11 @@ echo Нужен Python 3.9+ или архив с папкой runtime. https://w
 set "rc=1"
 goto done
 :ready
-if "%~1"=="" goto menu
-%runner% -I -B acevo_ru.py menu --game "%~f1"
+if not defined target goto menu
+%runner% -I -X utf8 -B acevo_ru.py menu --game "%target%"
 goto result
 :menu
-%runner% -I -B acevo_ru.py menu
+%runner% -I -X utf8 -B acevo_ru.py menu
 :result
 set "rc=%errorlevel%"
 :done
