@@ -9,15 +9,58 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - run: python -X utf8 -m unittest discover -s tests -v
       - if: runner.os == 'Windows'
-        run: python build.py
+        name: Проверить переносимую сборку и BAT
+        shell: pwsh
+        run: |
+          python build.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive dist/ACEVO-RU-Windows.zip -DestinationPath stage
+          python -c "import sys,pathlib; sys.path.insert(0,'tests'); from test_patch import fake; fake(pathlib.Path('stage/content.kspkg'),64*1024*1024)"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $original = (Get-FileHash stage/content.kspkg).Hash
+          cmd /d /c "(echo 2&echo y&echo.)|stage\ACEVO-RU\ACEVO-RU.bat %CD%\stage"
+          if ($LASTEXITCODE -or !(Test-Path stage/content.kspkg.acevo-ru.json)) { throw "BAT install failed" }
+          stage/ACEVO-RU/runtime/python.exe -I -B stage/ACEVO-RU/acevo_ru.py verify --game stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmd /d /c "(echo 4&echo y&echo.)|stage\ACEVO-RU\ACEVO-RU.bat %CD%\stage"
+          if ($LASTEXITCODE -or (Get-FileHash stage/content.kspkg).Hash -ne $original) { throw "BAT rollback failed" }
       - if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ACEVO-RU-Windows
           path: dist/ACEVO-RU-Windows.zip
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: tests
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: ACEVO-RU-Windows
+      - name: Опубликовать проверенную сборку
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          unzip -tq ACEVO-RU-Windows.zip
+          cat > notes.md <<'NOTES'
+          Скачайте **ACEVO-RU-Windows.zip** в разделе Assets. В архиве есть Python для Windows x64.
+
+          1. Закройте игру и сохраните копию исходного `content.kspkg`.
+          2. Распакуйте весь архив. Запустите **ACEVO-RU.bat** или перетащите на него папку игры.
+          3. Выберите **1** для анализа или **2** для установки.
+          4. В настройках игры выберите **Русский** или **简体中文**.
+          5. Для отката выберите **4**. Сохраните журнал рядом с пакетом до восстановления.
+
+          База перевода — 0.10.1+release.112. На Windows проверены установка и откат с искусственным пакетом. Отображение кириллицы и запуск самой игры ещё не проверены. Перед обновлением или сетевой игрой верните исходный пакет.
+          NOTES
+          printf '\nSHA-256 архива Windows\n\n`%s`\n' "$(sha256sum ACEVO-RU-Windows.zip | cut -d' ' -f1)" >> notes.md
+          gh release create "$GITHUB_REF_NAME" ACEVO-RU-Windows.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "ACEVO RU • Русификатор Assetto Corsa EVO 0.10.x • $GITHUB_REF_NAME" --prerelease --notes-file notes.md
